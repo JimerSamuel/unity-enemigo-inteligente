@@ -3,7 +3,7 @@ using UnityEngine;
 public class SimulationHUD : MonoBehaviour
 {
     [SerializeField] private EnemyAI enemyAI;
-    [SerializeField] private CameraFollow cameraFollow;
+    [SerializeField] private PlayerMovement playerMovement;
 
     private GUIStyle panelStyle;
     private GUIStyle titleStyle;
@@ -14,10 +14,10 @@ public class SimulationHUD : MonoBehaviour
     private Texture2D chaseBg;
     private Texture2D returnBg;
 
-    public void Configure(EnemyAI ai, CameraFollow cam)
+    public void Configure(EnemyAI ai, PlayerMovement player)
     {
         enemyAI = ai;
-        cameraFollow = cam;
+        playerMovement = player;
     }
 
     private void EnsureStyles()
@@ -37,14 +37,14 @@ public class SimulationHUD : MonoBehaviour
 
         titleStyle = new GUIStyle(GUI.skin.label)
         {
-            fontSize = 15,
+            fontSize = 14,
             fontStyle = FontStyle.Bold,
             normal = { textColor = Color.white }
         };
 
         labelStyle = new GUIStyle(GUI.skin.label)
         {
-            fontSize = 13,
+            fontSize = 12,
             normal = { textColor = new Color(0.86f, 0.91f, 0.96f) }
         };
 
@@ -70,9 +70,9 @@ public class SimulationHUD : MonoBehaviour
         if (enemyAI == null) return;
         EnsureStyles();
 
-        GUILayout.BeginArea(new Rect(18, 18, 330, 295), panelStyle);
-        GUILayout.Label("ENEMIGO INTELIGENTE - TELEMETRIA", titleStyle);
-        GUILayout.Space(6);
+        GUILayout.BeginArea(new Rect(18, 18, 355, 345), panelStyle);
+        GUILayout.Label("TELEMETRIA - ENEMIGO & PLAYER", titleStyle);
+        GUILayout.Space(5);
 
         string stateText = "PATRULLA (PingPong)";
         badgeStyle.normal.background = patrolBg;
@@ -87,18 +87,25 @@ public class SimulationHUD : MonoBehaviour
             badgeStyle.normal.background = returnBg;
         }
 
-        GUILayout.Box(stateText, badgeStyle, GUILayout.Height(28));
+        GUILayout.Box(stateText, badgeStyle, GUILayout.Height(26));
+        GUILayout.Space(6);
+
+        GUILayout.Label($"Dot: {enemyAI.LastDotProduct:F3} | Umbral: {enemyAI.DotThreshold:F3} | Alcance: {enemyAI.DetectionRange:F1} u", labelStyle);
+        GUILayout.Label($"Dist. Jugador: {enemyAI.DistanceToPlayer:F2} u (Min: {enemyAI.MinDistance:F1} u)", labelStyle);
+        GUILayout.Label($"Dist. Segmento A-B: {enemyAI.DistanceToPatrolSegment:F2} / {enemyAI.MaxChaseDistanceToSegment:F1} u", labelStyle);
+
+        if (playerMovement != null)
+        {
+            GUILayout.Space(6);
+            string animState = !playerMovement.IsGrounded
+                ? "Jump / Air"
+                : (playerMovement.IsRunning ? "Running" : (playerMovement.IsWalking ? "Walking" : "Idle"));
+            GUILayout.Label($"Player Animator: {animState} | Vel: {playerMovement.CurrentSpeed:F1}", labelStyle);
+            GUILayout.Label($"isGrounded: {playerMovement.IsGrounded} | GroundCheck: {playerMovement.RequireGroundCheck}", labelStyle);
+        }
+
         GUILayout.Space(8);
-
-        GUILayout.Label($"Producto Punto (Dot): {enemyAI.LastDotProduct:F3}  |  Umbral: {enemyAI.DotThreshold:F3}", labelStyle);
-        GUILayout.Label($"Angulo Vision: {enemyAI.ViewAngle:F0} deg  |  Alcance: {enemyAI.DetectionRange:F1} u", labelStyle);
-        GUILayout.Label($"Distancia a Jugador: {enemyAI.DistanceToPlayer:F2} u  (Min: {enemyAI.MinDistance:F1} u)", labelStyle);
-        GUILayout.Label($"Distancia a Segmento A-B: {enemyAI.DistanceToPatrolSegment:F2} / {enemyAI.MaxChaseDistanceToSegment:F1} u", labelStyle);
-        GUILayout.Label($"Limite Jugador (Op. A): {enemyAI.MaxChaseDistanceToPlayer:F1} u", labelStyle);
-
-        GUILayout.Space(10);
-        string camLabel = (cameraFollow != null && cameraFollow.IsOverviewMode) ? "Vista General" : "Seguir Jugador";
-        GUILayout.Label($"Controles: WASD Mover | Shift Correr | C Camara ({camLabel})", labelStyle);
+        GUILayout.Label("WASD: Mover | Shift: Sprint | Space: Jump | Mouse: Orbita", labelStyle);
         GUILayout.Label("Pruebas: [1] Detras | [2] Delante | [3] Lejos | [R] Reset", labelStyle);
         GUILayout.EndArea();
     }

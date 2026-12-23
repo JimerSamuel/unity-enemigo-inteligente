@@ -13,6 +13,7 @@ public class EnemyAI : MonoBehaviour
     [SerializeField] private Transform posA;
     [SerializeField] private Transform posB;
     [SerializeField] private Transform targetCharacter;
+    [SerializeField] private Animator animator;
 
     [Header("Movimiento")]
     [SerializeField] private float speed = 3.5f;
@@ -38,6 +39,10 @@ public class EnemyAI : MonoBehaviour
     private float distanceToPlayer;
     private float distanceToPatrolSegment;
     private Vector3 closestPatrolPoint;
+    private bool isMovingThisFrame;
+
+    private static readonly int IsWalkingHash = Animator.StringToHash("isWalking");
+    private static readonly int IsChasingHash = Animator.StringToHash("isChasing");
 
     public EnemyState CurrentState => currentState;
     public float LastDotProduct => lastDotProduct;
@@ -85,6 +90,10 @@ public class EnemyAI : MonoBehaviour
 
     private void Start()
     {
+        if (animator == null)
+        {
+            animator = GetComponentInChildren<Animator>();
+        }
         if (posB != null)
         {
             target = posB.position;
@@ -98,6 +107,7 @@ public class EnemyAI : MonoBehaviour
     private void Update()
     {
         UpdateTelemetry();
+        isMovingThisFrame = false;
 
         switch (currentState)
         {
@@ -127,6 +137,8 @@ public class EnemyAI : MonoBehaviour
                 ReturnToPatrol();
                 break;
         }
+
+        UpdateAnimatorParameters();
     }
 
     private void PingPong()
@@ -141,6 +153,7 @@ public class EnemyAI : MonoBehaviour
             target,
             speed * Time.deltaTime
         );
+        isMovingThisFrame = true;
 
         Vector3 goals = target - transform.position;
         if (goals.sqrMagnitude < 0.001f)
@@ -170,6 +183,7 @@ public class EnemyAI : MonoBehaviour
                 goalPosition,
                 chaseSpeed * Time.deltaTime
             );
+            isMovingThisFrame = true;
         }
     }
 
@@ -254,6 +268,7 @@ public class EnemyAI : MonoBehaviour
             returnPoint,
             returnSpeed * Time.deltaTime
         );
+        isMovingThisFrame = true;
 
         Vector3 remaining = returnPoint - transform.position;
         if (remaining.sqrMagnitude < 0.001f)
@@ -266,6 +281,16 @@ public class EnemyAI : MonoBehaviour
             }
             currentState = EnemyState.Patrol;
         }
+    }
+
+    private void UpdateAnimatorParameters()
+    {
+        if (animator == null) return;
+
+        bool chasing = currentState == EnemyState.Chase && isMovingThisFrame;
+        bool walking = isMovingThisFrame && !chasing;
+        animator.SetBool(IsWalkingHash, walking);
+        animator.SetBool(IsChasingHash, chasing);
     }
 
     private void RotateTowards(Vector3 direction)

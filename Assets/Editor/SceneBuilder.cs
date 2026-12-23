@@ -1,7 +1,10 @@
 using System.IO;
+using Unity.Cinemachine;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 
 public static class SceneBuilder
@@ -10,6 +13,9 @@ public static class SceneBuilder
     public static void BuildDemoScene()
     {
         EnsureDirectories();
+
+        AnimatorController playerController = BuildPlayerAnimatorController();
+        InputActionAsset inputAsset = AssetDatabase.LoadAssetAtPath<InputActionAsset>("Assets/Input/PlayerInputActions.inputactions");
 
         Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
@@ -32,7 +38,7 @@ public static class SceneBuilder
         Transform posA = CreatePatrolBeacon("posA", new Vector3(-8f, 0f, 3f), accentCyanMat, pillarMat);
         Transform posB = CreatePatrolBeacon("posB", new Vector3(8f, 0f, 3f), accentOrangeMat, pillarMat);
 
-        GameObject playerObj = BuildPlayerCharacter(new Vector3(0f, 0f, -9f), playerSuitMat, playerAccentMat, playerVisorMat);
+        GameObject playerObj = BuildPlayerCharacter(new Vector3(0f, 0f, -9f), playerSuitMat, playerAccentMat, playerVisorMat, playerController, out Transform cameraTarget, out Animator playerAnimator);
         GameObject enemyObj = BuildEnemySentinel(posA.position, enemyArmorMat, enemyTrimMat, enemyVisorMat);
 
         EnemyAI enemyAI = enemyObj.AddComponent<EnemyAI>();
@@ -50,25 +56,32 @@ public static class SceneBuilder
         PatrolTerritoryVisual territoryVisual = territoryObj.AddComponent<PatrolTerritoryVisual>();
         territoryVisual.Configure(enemyAI);
 
-        PlayerController playerController = playerObj.AddComponent<PlayerController>();
-        playerController.Configure(enemyAI);
-
         GameObject camObj = new GameObject("Main Camera");
         camObj.tag = "MainCamera";
         Camera cam = camObj.AddComponent<Camera>();
         cam.clearFlags = CameraClearFlags.SolidColor;
         cam.backgroundColor = new Color(0.07f, 0.09f, 0.14f);
-        cam.fieldOfView = 45f;
+        cam.fieldOfView = 50f;
         camObj.AddComponent<AudioListener>();
-        camObj.transform.position = new Vector3(0f, 25f, -18f);
-        camObj.transform.LookAt(Vector3.zero);
+        camObj.AddComponent<CinemachineBrain>();
+        camObj.transform.position = new Vector3(0f, 4.5f, -16f);
 
-        CameraFollow camFollow = camObj.AddComponent<CameraFollow>();
-        camFollow.Configure(playerObj.transform);
+        BuildCinemachineOrbitalCamera(cameraTarget);
+
+        CharacterController cc = playerObj.AddComponent<CharacterController>();
+        cc.height = 1.85f;
+        cc.radius = 0.4f;
+        cc.center = new Vector3(0f, 0.925f, 0f);
+
+        PlayerInputReader inputReader = playerObj.AddComponent<PlayerInputReader>();
+        inputReader.Configure(inputAsset);
+
+        PlayerMovement playerMovement = playerObj.AddComponent<PlayerMovement>();
+        playerMovement.Configure(camObj.transform, playerAnimator, enemyAI);
 
         GameObject hudObj = new GameObject("SimulationHUD");
         SimulationHUD hud = hudObj.AddComponent<SimulationHUD>();
-        hud.Configure(enemyAI, camFollow);
+        hud.Configure(enemyAI, playerMovement);
 
         string scenePath = "Assets/Scenes/EnemyDemoScene.unity";
         EditorSceneManager.SaveScene(scene, scenePath);
@@ -80,6 +93,108 @@ public static class SceneBuilder
         AssetDatabase.Refresh();
     }
 
+    [MenuItem("Tools/Construir Animator PlayerCharacter")]
+    public static AnimatorController BuildPlayerAnimatorController()
+    {
+        EnsureDirectories();
+
+        string controllerPath = "Assets/Animations/PlayerCharacter.controller";
+        if (File.Exists(controllerPath))
+        {
+            AssetDatabase.DeleteAsset(controllerPath);
+        }
+
+        AnimationClip idleClip = CreateOrLoadPlaceholderClip("Assets/Animations/Clips/Idle.anim", true);
+        AnimationClip walkClip = CreateOrLoadPlaceholderClip("Assets/Animations/Clips/Walking.anim", true);
+        AnimationClip runClip = CreateOrLoadPlaceholderClip("Assets/Animations/Clips/Running.anim", true);
+        AnimationClip jumpClip = CreateOrLoadPlaceholderClip("Assets/Animations/Clips/Jump.anim", false);
+
+        AnimatorController controller = AnimatorController.CreateAnimatorControllerAtPath(controllerPath);
+        controller.AddParameter("isWalking", AnimatorControllerParameterType.Bool);
+        controller.AddParameter("isRunning", AnimatorControllerParameterType.Bool);
+        controller.AddParameter("isGrounded", AnimatorControllerParameterType.Bool);
+        controller.AddParameter("Jump", AnimatorControllerParameterType.Trigger);
+
+        AnimatorStateMachine rootSm = controller.layers[0].stateMachine;
+
+        AnimatorState idleState = rootSm.AddState("Idle", new Vector3(260, 120, 0));
+        idleState.motion = idleClip;
+        rootSm.defaultState = idleState;
+
+        AnimatorState walkState = rootSm.AddState("Walking", new Vector3(540, 40, 0));
+        walkState.motion = walkClip;
+
+        AnimatorState runState = rootSm.AddState("Running", new Vector3(540, 200, 0));
+        runState.motion = runClip;
+
+        AnimatorState jumpState = rootSm.AddState("Jump", new Vector3(260, -40, 0));
+        jumpState.motion = jumpClip;
+
+        AddTransition(idleState, walkState, ("isWalking", AnimatorConditionMode.If, 0f));
+        AddTransition(idleState, runState, ("isRunning", AnimatorConditionMode.If, 0f));
+
+        AddTransition(walkState, idleState, ("isWalking", AnimatorConditionMode.IfNot, 0f), ("isRunning", AnimatorConditionMode.IfNot, 0f));
+        AddTransition(walkState, runState, ("isRunning", AnimatorConditionMode.If, 0f));
+
+        AddTransition(runState, walkState, ("isWalking", AnimatorConditionMode.If, 0f), ("isRunning", AnimatorConditionMode.IfNot, 0f));
+        AddTransition(runState, idleState, ("isWalking", AnimatorConditionMode.IfNot, 0f), ("isRunning", AnimatorConditionMode.IfNot, 0f));
+
+        AnimatorStateTransition anyToJump = rootSm.AddAnyStateTransition(jumpState);
+        anyToJump.hasExitTime = false;
+        anyToJump.duration = 0.08f;
+        anyToJump.canTransitionToSelf = false;
+        anyToJump.AddCondition(AnimatorConditionMode.If, 0f, "Jump");
+
+        AddTransition(jumpState, idleState, ("isGrounded", AnimatorConditionMode.If, 0f), ("isWalking", AnimatorConditionMode.IfNot, 0f), ("isRunning", AnimatorConditionMode.IfNot, 0f));
+        AddTransition(jumpState, walkState, ("isGrounded", AnimatorConditionMode.If, 0f), ("isWalking", AnimatorConditionMode.If, 0f));
+        AddTransition(jumpState, runState, ("isGrounded", AnimatorConditionMode.If, 0f), ("isRunning", AnimatorConditionMode.If, 0f));
+
+        EditorUtility.SetDirty(controller);
+        AssetDatabase.SaveAssets();
+        return controller;
+    }
+
+    private static void AddTransition(AnimatorState from, AnimatorState to, params (string param, AnimatorConditionMode mode, float threshold)[] conditions)
+    {
+        AnimatorStateTransition transition = from.AddTransition(to);
+        transition.hasExitTime = false;
+        transition.duration = 0.1f;
+        foreach (var cond in conditions)
+        {
+            transition.AddCondition(cond.mode, cond.threshold, cond.param);
+        }
+    }
+
+    private static AnimationClip CreateOrLoadPlaceholderClip(string path, bool loop)
+    {
+        AnimationClip existing = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
+        if (existing != null) return existing;
+
+        AnimationClip clip = new AnimationClip { name = Path.GetFileNameWithoutExtension(path) };
+        AnimationClipSettings settings = AnimationUtility.GetAnimationClipSettings(clip);
+        settings.loopTime = loop;
+        AnimationUtility.SetAnimationClipSettings(clip, settings);
+        AssetDatabase.CreateAsset(clip, path);
+        return clip;
+    }
+
+    private static void BuildCinemachineOrbitalCamera(Transform followTarget)
+    {
+        GameObject cmObj = new GameObject("CinemachineOrbitalCamera");
+        CinemachineCamera cmCam = cmObj.AddComponent<CinemachineCamera>();
+        cmCam.Target.TrackingTarget = followTarget;
+        cmCam.Lens.FieldOfView = 50f;
+
+        CinemachineOrbitalFollow orbital = cmObj.AddComponent<CinemachineOrbitalFollow>();
+        orbital.Radius = 8.0f;
+        orbital.TargetOffset = new Vector3(0f, 0.35f, 0f);
+        orbital.VerticalAxis.Value = 22f;
+        orbital.VerticalAxis.Range = new Vector2(5f, 65f);
+
+        cmObj.AddComponent<CinemachineRotationComposer>();
+        cmObj.AddComponent<CinemachineInputAxisController>();
+    }
+
     private static void EnsureDirectories()
     {
         if (!AssetDatabase.IsValidFolder("Assets/Scenes"))
@@ -89,6 +204,14 @@ public static class SceneBuilder
         if (!AssetDatabase.IsValidFolder("Assets/Materials"))
         {
             AssetDatabase.CreateFolder("Assets", "Materials");
+        }
+        if (!AssetDatabase.IsValidFolder("Assets/Animations"))
+        {
+            AssetDatabase.CreateFolder("Assets", "Animations");
+        }
+        if (!AssetDatabase.IsValidFolder("Assets/Animations/Clips"))
+        {
+            AssetDatabase.CreateFolder("Assets/Animations", "Clips");
         }
     }
 
@@ -221,6 +344,9 @@ public static class SceneBuilder
         GameObject enemy = new GameObject("Enemy");
         enemy.transform.position = position;
 
+        GameObject modelSlot = new GameObject("Model");
+        modelSlot.transform.SetParent(enemy.transform, false);
+
         GameObject chassis = new GameObject("Chassis");
         chassis.transform.SetParent(enemy.transform, false);
         chassis.transform.localPosition = new Vector3(0f, 0.15f, 0f);
@@ -258,13 +384,30 @@ public static class SceneBuilder
         return enemy;
     }
 
-    private static GameObject BuildPlayerCharacter(Vector3 position, Material suitMat, Material accentMat, Material visorMat)
+    private static GameObject BuildPlayerCharacter(
+        Vector3 position,
+        Material suitMat,
+        Material accentMat,
+        Material visorMat,
+        AnimatorController animatorController,
+        out Transform cameraTarget,
+        out Animator animator)
     {
         GameObject player = new GameObject("Player");
         player.transform.position = position;
 
-        GameObject pivot = new GameObject("BodyPivot");
-        pivot.transform.SetParent(player.transform, false);
+        GameObject camTargetObj = new GameObject("CameraTarget");
+        camTargetObj.transform.SetParent(player.transform, false);
+        camTargetObj.transform.localPosition = new Vector3(0f, 1.4f, 0f);
+        cameraTarget = camTargetObj.transform;
+
+        GameObject modelSlot = new GameObject("Model");
+        modelSlot.transform.SetParent(player.transform, false);
+        animator = modelSlot.AddComponent<Animator>();
+        animator.runtimeAnimatorController = animatorController;
+
+        GameObject pivot = new GameObject("PlaceholderBody");
+        pivot.transform.SetParent(modelSlot.transform, false);
 
         CreatePart("LeftLeg", PrimitiveType.Capsule, pivot.transform, new Vector3(-0.22f, 0.42f, 0f), new Vector3(0.28f, 0.42f, 0.28f), suitMat);
         CreatePart("RightLeg", PrimitiveType.Capsule, pivot.transform, new Vector3(0.22f, 0.42f, 0f), new Vector3(0.28f, 0.42f, 0.28f), suitMat);
